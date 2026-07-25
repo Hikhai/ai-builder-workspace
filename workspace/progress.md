@@ -4,7 +4,10 @@
 
 ## Trạng thái hiện tại
 
-- **Giai đoạn:** Giai đoạn 3 — đã hoàn thành, sẵn sàng sang Giai đoạn 4
+- **Giai đoạn:** Giai đoạn 5 — Buổi C (Xây dựng) đang tiến hành
+- **Đã xong:** Buổi A (Ý tưởng + Spec), Buổi B (Thiết kế), Ticket 3 (khung 6 phần), Ticket 4 (sinh roadmap)
+- **Đang làm:** Ticket 5 — sinh nội dung chi tiết 1 lesson khi người học mở tới lượt *(lõi nhất của sản phẩm)*
+- **Lưu ý:** đã đổi nhà cung cấp LLM từ NVIDIA → **Gemini** (đính chính note Buổi B nói NVIDIA)
 
 ## Lịch sử
 
@@ -138,5 +141,23 @@
   * **Đổi nhà cung cấp gọi LLM:** Từ OpenRouter sang **NVIDIA API** (model `z-ai/glm-5.2`), giữ không streaming cho MVP để giữ đơn giản.
 * **Nguyên tắc quan trọng chốt lại:** Rule nghiệp vụ *"chỉ sinh đúng lượt"* phải chặn bằng code Python trước khi gọi AI, không giao cho AI tự tuân thủ.
 * **Việc tiếp theo:** Giai đoạn 5, Buổi C — Xây dựng AI Learning Studio.
+---
+
+### Giai đoạn 5 — Buổi C: Xây dựng AI Learning Studio (đang tiến hành)
+
+* **Thiết kế chia thành ticket** (mỗi ticket = 1 lời gọi AI / 1 cụm endpoint):
+  * Ticket 3 — thu thập **khung 6 phần** (hỏi–đáp nhiều lượt, đánh giá đủ/thiếu)
+  * Ticket 4 — sinh **roadmap tổng quan** (chương → lesson, chỉ tên + mục tiêu ngắn)
+  * Ticket 5 — sinh **nội dung chi tiết 1 lesson** (lý thuyết + bài tập) khi người học mở tới lượt ← *đang làm*
+  * Ticket 6 — review bài tập làm
+  * Ticket 7 — frontend (UI HTML/CSS/JS gọi backend)
+* **Ticket 3 — xong.** Triển khai `khung_6_phan.py` + endpoint `POST /khoa-hoc`, `/khoa-hoc/{id}/tra-loi`, `GET /khoa-hoc/{id}/cau-hoi-hien-tai`. Sửa được bug thật "AI quên câu trả lời cũ" bằng cách cộng dồn `lich_su` gửi lại mỗi lượt.
+* **Ticket 4 — xong.** Triển khai `roadmap.py` + endpoint `POST/GET /khoa-hoc/{id}/sinh-roadmap`. Bài học thiết kế quan trọng: yêu cầu AI trả **danh sách phẳng**, Python tự gom nhóm theo chương — không giao AI sinh cấu trúc lồng (dễ sai khi dài). DB thực tế: đã sinh được 8 chương / 17 lesson qua test.
+* **Đổi nhà cung cấp LLM (đính chính note Buổi B):** Thiết kế Buổi B ghi dùng NVIDIA API (`z-ai/glm-5.2`), nhưng lúc thử gặp vấn đề nên chuyển sang **Gemini** (`gemini-3.6-flash`), 2 API key quay vòng fallback khi rate-limit. `llm_client.py` hiện gọi qua `google-genai` SDK.
+* **Bug/thực tế rút ra trong lúc build** (ghi chi tiết vào `knowledge.md`):
+  * Phân biệt loại lỗi khi fallback: rate-limit mới thử key/model khác, lỗi khác phải báo ngay
+  * Không dựa vào import class lỗi nội bộ của thư viện (đổi giữa các bản)
+  * Parse JSON thủ công khỏi output AI (rào markdown ` ```json `, chữ thừa) bằng regex trước khi coi là lỗi thật
+* **Việc tiếp theo:** **Ticket 5** — sinh nội dung chi tiết cho 1 lesson (lý thuyết + bài tập) khi người học mở lesson đầu tiên. Đây là phần lõi nhất của sản phẩm. **Ràng buộc quan trọng** phải nhớ: chỉ sinh đúng lesson tới lượt, chặn bằng code Python trước khi gọi AI (không giao AI tự tuân thủ) — đúng nguyên tắc đã chốt ở Buổi B.
 ---
 *Mỗi mục mới thêm vào cuối file, không xóa lịch sử cũ — để thấy được cả quá trình.*

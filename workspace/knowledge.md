@@ -209,4 +209,23 @@ Model có thể cần gọi tool nhiều lần trong 1 câu hỏi. Dùng vòng l
 
 
 ---
+### 7. Fallback (key/model) khi rate-limit — phải phân biệt loại lỗi
+Khi gọi LLM có thể bị rate-limit/quá tải → cần thử lần lượt qua nhiều phương án (API key khác, model khác). Nhưng phải **phân biệt loại lỗi**: chỉ chuyển phương án khi là lỗi rate-limit/quota; với lỗi khác (sai key, lỗi code) phải **báo lỗi ngay, không âm thầm thử hết** — nếu không sẽ che giấu bug thật và chết chùm phương án không liên quan. Quan trọng: **không dựa vào import class lỗi nội bộ** của thư viện (đường dẫn module riêng tư `_gaos...` có thể đổi giữa các bản cập nhật) — kiểm tra qua mã lỗi (`getattr(loi, "code")`) hoặc nội dung thông báo lỗi (can `429`, `quota`, `rate limit`...).
+
+---
+
+### 8. Gom nhóm bằng code, không giao AI sinh cấu trúc lồng
+Yêu cầu AI trả về **danh sách phẳng** (mỗi dòng kèm `ten_chuong`), rồi **Python tự gom nhóm theo chương** theo thứ tự xuất hiện đầu tiên của mỗi tên. Lý do: JSON lồng nhiều tầng (mảng trong mảng) dễ khiến AI sinh sai cấu trúc khi danh sách dài. Kết quả luôn đúng 100% vì việc gom do code làm — đây là một dạng "đưa về phép tính xác định thay vì ủy thác cho LLM làm việc phức tạp dễ sai".
+
+---
+
+### 9. Cộng dồn lịch sử hỏi–đáp để AI không "quên" câu trả lời cũ
+LLM không tự nhớ giữa các lần gọi. Khi thu thập 1 phần qua nhiều lượt hỏi–đáp, phải **gửi lại toàn bộ lịch sử** của phần đó mỗi lần (`lich_su = cu + [{hoi, dap} vua roi]`) rồi mới đánh giá đủ/thiếu — nếu chỉ gửi lượt gần nhất, AI sẽ "quên" người học đã nói gì ở các lượt trước và hỏi lại điều đã biết. Lịch sử này lưu trong DB để giữ qua nhiều lần mở app.
+
+---
+
+### 10. Parse JSON thủ công khỏi output AI (rào markdown, chữ thừa)
+AI đôi khi vẫn bọc JSON trong rào markdown (` ```json ... ``` `) hoặc kèm chữ thừa dù đã dặn "chỉ trả JSON". Bọc `try json.loads()` trước, khi lỗi rơi về **regex rút khối `{.*}`** (`re.search(r"\{.*\}", text, re.DOTALL)`), rồi parse lại — cứu được nhiều trường hợp "gần đúng" trước khi coi là lỗi thật. Tách logic này ra 1 hàm chung dùng ở mọi module cần output JSON.
+
+---
 *Mỗi khái niệm mới thêm vào cuối phần giai đoạn tương ứng, không xóa cái cũ — đây là kho kiến thức tích lũy dần, dùng để ôn lại khi quên.*

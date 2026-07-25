@@ -45,19 +45,16 @@ Bổ sung do quyết định mới: dự án Giai đoạn 5 (AI Hub) sẽ là we
 
 **Deliverable:** 1 trang web nhỏ có backend Flask/FastAPI thật, frontend gọi API và hiển thị kết quả — làm nền để Giai đoạn 5 xây trên đó
 
-## Giai đoạn 5 — Dự án lớn: AI Hub (web app, hướng cộng đồng người dùng) (ước lượng 3-4 tuần)
+## Giai đoạn 5 — Dự án lớn: AI Learning Studio (ước lượng 3-4 tuần)
 
-Đây là dự án quan trọng nhất khóa học — ý tưởng ấp ủ lâu dài của người học, mục tiêu phát triển thành sản phẩm thật, có thể mở rộng, đưa ra cộng đồng người dùng (không chỉ dùng cá nhân). Tương lai xa hơn: mobile app (ngoài phạm vi khóa học hiện tại).
+*Đã pivot:* ý tưởng cũ "AI Hub" (tích hợp nhiều model, BYOK) đã được thay bằng **AI Learning Studio** — web app tự tạo khóa học bằng AI kèm AI đồng hành học cùng *(kết hợp AI + Duolingo + Notion)*. Chi tiết tiến độ ở `progress.md` (Buổi A: pivot + Spec → Buổi B: Thiết kế → Buổi C: Xây dựng).
 
 **Quyết định kiến trúc đã chốt:**
-- Web app có giao diện tùy chỉnh, thân thiện — không dùng Streamlit/Gradio
-- Mỗi người dùng tự nhập API key riêng (BYOK) — không dùng chung 1 key của người phát triển, tránh rủi ro chi phí/lạm dụng ở giai đoạn đầu. Mô hình chia sẻ key có kiểm soát để dành cho giai đoạn phát triển sau này, khi sản phẩm đã chứng minh giá trị
-
-**Việc cần làm:**
-- Ý tưởng thật + spec đầy đủ (không phải bài tập giả)
-- Thiết kế kiến trúc: backend gọi được nhiều model qua API tương thích OpenAI (OpenRouter), xử lý lỗi, rate limit, fallback; frontend đẹp, thân thiện
-- Build, test, review như một dự án thật
-- README chuẩn, đẩy lên GitHub, coi như "ra mắt"
+- Web app 3 tầng: Frontend (HTML/CSS/JS) → Backend (FastAPI) → SQLite + LLM API — không dùng Streamlit/Gradio
+- Nhà cung cấp LLM: ban đầu định dùng NVIDIA API (`z-ai/glm-5.2`), khi thử gặp vấn đề → chuyển sang **Gemini** (`gemini-3.6-flash` + 2 key quay vòng fallback). Không streaming ở giai đoạn MVP
+- 4 bảng dữ liệu: `khoa_hoc` → `chuong` → `lesson` → `bai_tap_da_lam` (quan hệ 1-nhiều lồng nhau)
+- Luồng chính: nhập chủ đề → AI hỏi **khung 6 phần** (Role/Task/Context/Constraints/Success Criteria/Exit Criteria) → sinh roadmap (chương/lesson, chỉ tên + mục tiêu ngắn) → sinh nội dung từng lesson **đúng lúc tới lượt** → người học sửa/ghi chú + AI đồng hành nhớ giữa các lần mở app
+- Business rule cốt lõi *"chỉ sinh đúng lesson tới lượt"* phải **chặn bằng code Python** trước khi gọi AI, không giao cho AI tự tuân thủ (hệ quả bài học Giai đoạn 3)
 
 **Deliverable:** sản phẩm thật, dùng được lâu dài, có nền tảng để mở rộng thêm tính năng và người dùng sau này — không phải bài tập nộp cho xong
 

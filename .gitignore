@@ -1,2 +1,4 @@
 .env
 workspace/profile.md
+*.db
+__pycache__/

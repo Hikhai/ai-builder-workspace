@@ -64,4 +64,4 @@
 
 ## 6. Sẵn sàng cho Tuần 1
 
-Không cần cài thêm gì phức tạp ở giai đoạn này. Tuần 7-8 (dự án AI Hub) mới cần thêm API key từ OpenRouter hoặc tương tự — lúc đó sẽ hướng dẫn cụ thể.
+Không cần cài thêm gì phức tạp ở giai đoạn này. Giai đoạn 5 (dự án **AI Learning Studio**) mới cần thêm API key — đang dùng **Gemini** (`gemini-3.6-flash`), lưu trong file `.env` (2 key quay vòng) và đã thêm `.env` vào `.gitignore`. Xem `knowledge.md` mục "Bảo mật API key".
