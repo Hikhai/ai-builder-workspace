@@ -228,4 +228,19 @@ LLM không tự nhớ giữa các lần gọi. Khi thu thập 1 phần qua nhi�
 AI đôi khi vẫn bọc JSON trong rào markdown (` ```json ... ``` `) hoặc kèm chữ thừa dù đã dặn "chỉ trả JSON". Bọc `try json.loads()` trước, khi lỗi rơi về **regex rút khối `{.*}`** (`re.search(r"\{.*\}", text, re.DOTALL)`), rồi parse lại — cứu được nhiều trường hợp "gần đúng" trước khi coi là lỗi thật. Tách logic này ra 1 hàm chung dùng ở mọi module cần output JSON.
 
 ---
+
+### 11. Guard theo enum trạng thái — phải liệt kê TOÀN BỘ trị cùng nhóm ý nghĩa
+Khi guard logic phân nhánh theo trường `trang_thai` dạng enum, đừng chỉ cấm đúng 1 trị xuất hiện trong đầu trước — phải xét **tất cả trị mang cùng ý nghĩa nghiệp vụ**. Ví dụ thật: guard "không tự đè nội dung lesson" ban đầu chỉ cấm `trang_thai == 'da_sinh'`, nhưng lọt `da_hoc` — vì lesson đã học xong **vẫn có nội dung** + có cả `bai_tap_da_lam` đã review, đè lên là mất dữ liệu thật. Sửa đúng phải là `trang_thai in ('da_sinh', 'da_hoc')` ("đã có nội dung"). Đây cùng dạng lỗi với "phân biệt loại lỗi khi fallback" (mục 7): phân nhánh theo điều kiện thì phải biết đủ các nhánh, nếu không trí tuệ 1 trị "rõ nhất" sẽ che giấu các trị "ít gặp hơn" nhưng cùng hậu quả.
+
+---
+
+### 12. Endpoint idempotent — phải guard "đã làm rồi" cho mọi thao tác sinh/ghi
+Một endpoint sinh dữ liệu (vd `POST /sinh-roadmap`) nếu không guard "đã có rồi" → gọi lại 2 lần sẽ **chèn chồng** (INSERT thêm bộ chương/lesson thứ 2 vào cùng khóa), làm dữ liệu bẩn âm thầm: roadmap từ 4 chương thành 8 chương mà không có lỗi runtime nào. Python `INSERT` thuần không tự biết "đã có" — phải tự thêm câu `SELECT COUNT(*)` hoặc check trạng thái rồi `raise 409` **trước** khi INSERT. Nguyên tắc chung: với mọi endpoint "sinh/làm lại", đầu tiên hỏi "gọi lần thứ 2 có an toàn không?" — nếu chèn chồng → thêm guard idempotent. Đồng nhất mẫu: `POST /sinh-noi-dung` đã có guard 409 "đã có nội dung", `POST /sinh-roadmap` đáng lẽ phải cùng vậy.
+
+---
+
+### 13. Runtime insert khi DB schema là quan hệ 1-nhiều — cột cha KHÔNG nằm ở bảng con
+Schema `khoa_hoc → chuong → lesson` là quan hệ 1-nhiều lồng nhau: mỗi bảng con giữ **khóa ngoại của bảng cha trực tiếp** chứ không giữ khóa của "ông" (`lesson` có `chuong_id`, không có `khoa_hoc_id`). Khi truy vấn cần kiểm "lesson thuộc khóa nào", phải **JOIN qua bảng giữa** (`lesson JOIN chuong ON lesson.chuong_id=chuong.id`) rồi mới lấy `chuong.khoa_hoc_id` — không thể select `khoa_hoc_id` trực tiếp từ `lesson`. Sai lầm thật phát sinh: viết câu `SELECT id, khoa_hoc_id FROM lesson` → ném `no such column`, rồi đoán `lesson_id` sai khiến endpoint chặn 404, tưởng code bug trong khi code endpoint (đã JOIN đúng) không có vấn đề. Bài nhắc: khi nghi ngờ, chạy `PRAGMA table_info(ten_bang)` in ra danh sách cột thật trước khi đổ lỗi cho code.
+
+---
 *Mỗi khái niệm mới thêm vào cuối phần giai đoạn tương ứng, không xóa cái cũ — đây là kho kiến thức tích lũy dần, dùng để ôn lại khi quên.*

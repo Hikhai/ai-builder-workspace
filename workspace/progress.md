@@ -5,8 +5,8 @@
 ## Trạng thái hiện tại
 
 - **Giai đoạn:** Giai đoạn 5 — Buổi C (Xây dựng) đang tiến hành
-- **Đã xong:** Buổi A (Ý tưởng + Spec), Buổi B (Thiết kế), Ticket 3 (khung 6 phần), Ticket 4 (sinh roadmap)
-- **Đang làm:** Ticket 5 — sinh nội dung chi tiết 1 lesson khi người học mở tới lượt *(lõi nhất của sản phẩm)*
+- **Đã xong:** Buổi A (Ý tưởng + Spec), Buổi B (Thiết kế), Ticket 3 (khung 6 phần), Ticket 4 (sinh roadmap), Ticket 5 (sinh nội dung 1 lesson tới lượt)
+- **Đang làm:** Nothing — Ticket 5 vừa chốt, chờ khởi động **Ticket 6** (review bài tập làm) buổi tới
 - **Lưu ý:** đã đổi nhà cung cấp LLM từ NVIDIA → **Gemini** (đính chính note Buổi B nói NVIDIA)
 
 ## Lịch sử
@@ -159,5 +159,21 @@
   * Không dựa vào import class lỗi nội bộ của thư viện (đổi giữa các bản)
   * Parse JSON thủ công khỏi output AI (rào markdown ` ```json `, chữ thừa) bằng regex trước khi coi là lỗi thật
 * **Việc tiếp theo:** **Ticket 5** — sinh nội dung chi tiết cho 1 lesson (lý thuyết + bài tập) khi người học mở lesson đầu tiên. Đây là phần lõi nhất của sản phẩm. **Ràng buộc quan trọng** phải nhớ: chỉ sinh đúng lesson tới lượt, chặn bằng code Python trước khi gọi AI (không giao AI tự tuân thủ) — đúng nguyên tắc đã chốt ở Buổi B.
+
+### Giai đoạn 5 — Buổi C: Ticket 5 (sinh nội dung 1 lesson tới lượt) — xong
+* **Đã xong Ticket 5** — phần lõi nhất của sản phẩm: sinh lý thuyết + bài tập cho **ĐÚNG 1 lesson khi người học mở tới lượt** (không sinh trước).
+  * Triển khai `noi_dung_lesson.py` (module mới, song song `roadmap.py`): gọi `goi_ai` → `phan_tich_json` → tự retry `SO_LAN_THU_LAI = 2` nếu JSON hỏng. Lỗi giữa chừng → `raise`, **không ghi nội dung dở** vào DB.
+  * Mở rộng trạng thái `lesson.trang_thai` từ 2 → 3 trị: `chua_sinh` → `da_sinh` → `da_hoc` (TEXT, không migration).
+  * Cấu trúc nội dung: JSON `{ly_thuyet (markdown), bai_tap: [{id, de_bai, goi_y}, ...]}`. Bài tập có `id` cố định để Ticket 6 (review bài làm) tham chiếu đúng từng bài khi chấm.
+  * 4 endpoint mới trong `main.py`: `GET /lesson/{id}` (xem), `POST .../sinh-noi-dung` (sinh), `PATCH .../danh-dau-hoan-thanh` (mở khóa lesson kế), `DELETE .../noi-dung` (re-sinh). AI sinh ra nội dung đúng cấu trúc, cá nhân hóa theo `khung_6_phan` + nối tiếp các lesson trước (không dạy lặp).
+* **2 chốt thiết kế đã quyết cùng AI:**
+  * Guard "tới lượt" chặn **theo tiến độ học (chặt hơn)**: chỉ sinh được khi lesson ngay liền trước đã `da_hoc`; lesson đầu tiên của khóa → luôn cho phép. Quy nạp: L₁ `da_hoc` → mới sinh L₂ → L₂ `da_hoc` → mới sinh L₃.
+  * Nội dung lưu JSON (lý thuyết + ds bài tập có id), không tách bảng riêng — đúng pattern `roadmap.py` (structured output).
+* **2 bug thật phát hiện & sửa trong lúc build** (chi tiết vào `knowledge.md`):
+  * **Bug Ticket 4 (idempotent):** endpoint `/sinh-roadmap` không guard "đã có roadmap" → gọi 2 lần chèn 2 bộ chương chồng nhau (phát hiện qua data khóa 20 có 8 chương thay vì 4). Sửa bằng hàm `da_co_roadmap` + guard 409.
+  * **Bug guard Ticket 5:** guard "không tự đè nội dung" ban đầu chỉ cấm `trang_thai == 'da_sinh'` → **lọt `da_hoc`** (lesson đã học xong vẫn có nội dung). Tự phát hiện khi test: `POST sinh-noi-dung` lại lesson đã `da_hoc` ra 200 mặc nguy hiểm (mất cả `bai_tap_da_lam` đã review). Sửa: `trang_thai in ('da_sinh', 'da_hoc')`.
+* **Bài học rút ra (ghi knowledge):** Khi guard logic phân nhánh theo enum trạng thái, phải liệt kê **toàn bộ trị mang cùng ý nghĩa** ("đã có nội dung" = `da_sinh` ∪ `da_hoc`), không chỉ 1 trị xuất hiện trong đầu trước — đúng dạng lỗi "phân biệt theo nhóm điều kiện" như bài học fallback LLM.
+* **Lỗi process của tôi (AI):** câu DB kiểm tra bước 2 đầu tiên tôi cho dùng cột `khoa_hoc_id` ở bảng `lesson` — nhưng cột đó nằm `chuong` (schema 1-nhiều). Người học báo lỗi 404, tôi tưởng code đi tắt, kiểm DB mới ra là câu lệnh tôi sai, code endpoint đúng. Bài nhắc: xác minh schema thật bằng `PRAGMA table_info` trước khi đoán "bug" từ lỗi runtime.
+* **Việc tiếp theo:** **Ticket 6** — review bài tập làm (bảng `bai_tap_da_lam` đã sẵn, chưa có endpoint). Tiếp đó Ticket 7 — frontend (UI HTML/CSS/JS gọi backend). Lưu ý: chưa có endpoint **xóa roadmap để re-sinh** — guard 409 mới thêm cản đường re-sinh roadmap, nếu cần phải bổ sung endpoint delete sau.
 ---
 *Mỗi mục mới thêm vào cuối file, không xóa lịch sử cũ — để thấy được cả quá trình.*

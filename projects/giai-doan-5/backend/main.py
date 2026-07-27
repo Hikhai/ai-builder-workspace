@@ -1,20 +1,27 @@
 import json
+from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
 from database import (
     init_db, tao_khoa_hoc, lay_khoa_hoc, cap_nhat_khung_6_phan,
     luu_hoi_dap_dang_do, luu_roadmap, lay_roadmap,
+    lay_lesson, lay_lesson_truoc, lay_tat_ca_lesson_cua_khoa,
+    luu_noi_dung_lesson, danh_dau_hoan_thanh, xoa_noi_dung_lesson,
+    da_co_roadmap,
 )
 from khung_6_phan import phan_con_thieu, tao_cau_hoi, danh_gia_cau_tra_loi
 from roadmap import sinh_roadmap
+from noi_dung_lesson import sinh_noi_dung_lesson
 
-app = FastAPI(title="AI Learning Studio")
 
-
-@app.on_event("startup")
-def khoi_dong():
+@asynccontextmanager
+async def lifespan(app: FastAPI):
     init_db()
+    yield
+
+
+app = FastAPI(title="AI Learning Studio", lifespan=lifespan)
 
 
 @app.get("/")
@@ -98,6 +105,11 @@ def tao_roadmap(khoa_hoc_id: int):
     if phan_con_thieu(khung) is not None:
         raise HTTPException(status_code=400, detail="Chưa đủ khung 6 phần, chưa thể sinh roadmap")
 
+    # Guard idempotent: đã sinh roadmap rồi thì không sinh lại (tránh chèn chồng bộ chương).
+    # Muốn sinh lại phải xóa chuong/lesson cũ trước (chưa có endpoint — hẹn Ticket sau).
+    if da_co_roadmap(khoa_hoc_id):
+        raise HTTPException(status_code=409, detail="Khóa đã có roadmap, không sinh lại được")
+
     try:
         chuong_list = sinh_roadmap(khoa_hoc["chu_de"], khung)
     except (json.JSONDecodeError, KeyError) as loi:
@@ -113,3 +125,93 @@ def xem_roadmap(khoa_hoc_id: int):
     if khoa_hoc is None:
         raise HTTPException(status_code=404, detail="Không tìm thấy khóa học")
     return {"khoa_hoc_id": khoa_hoc_id, "roadmap": lay_roadmap(khoa_hoc_id)}
+
+
+def _lay_lesson_thuoc_khoa(khoa_hoc_id: int, lesson_id: int):
+    """Lấy lesson kèm check đúng thuộc khóa trong URL — tránh truy cập chéo giữa các khóa
+    (vd /khoa-hoc/5/lesson/12 mà 12 thuộc khóa 3). Raise 404 nếu không tồn tại/trái khóa."""
+    lesson = lay_lesson(lesson_id)
+    if lesson is None or lesson["khoa_hoc_id"] != khoa_hoc_id:
+        raise HTTPException(status_code=404, detail="Không tìm thấy lesson trong khóa học này")
+    return lesson
+
+
+@app.get("/khoa-hoc/{khoa_hoc_id}/lesson/{lesson_id}")
+def xem_noi_dung_lesson(khoa_hoc_id: int, lesson_id: int):
+    lesson = _lay_lesson_thuoc_khoa(khoa_hoc_id, lesson_id)
+    noi_dung = json.loads(lesson["noi_dung"]) if lesson["noi_dung"] else None
+    return {
+        "khoa_hoc_id": khoa_hoc_id,
+        "lesson_id": lesson_id,
+        "trang_thai": lesson["trang_thai"],
+        "noi_dung": noi_dung,
+    }
+
+
+@app.post("/khoa-hoc/{khoa_hoc_id}/lesson/{lesson_id}/sinh-noi-dung")
+def sinh_noi_dung(khoa_hoc_id: int, lesson_id: int):
+    khoa_hoc = lay_khoa_hoc(khoa_hoc_id)
+    if khoa_hoc is None:
+        raise HTTPException(status_code=404, detail="Không tìm thấy khóa học")
+    lesson = _lay_lesson_thuoc_khoa(khoa_hoc_id, lesson_id)
+
+    if lesson["trang_thai"] in ("da_sinh", "da_hoc"):
+        raise HTTPException(
+            status_code=409,
+            detail="Lesson đã có nội dung — muốn sinh lại phải xóa trước (DELETE .../noi-dung)",
+        )
+
+    # GUARD TỚI LƯỢT (lõi sản phẩm): chặn bằng Python TRƯỚC khi gọi AI, không giao AI tự tuân thủ.
+    # Lesson ngay liền trước phải da_hoc; lesson đầu (không có trước) → luôn cho phép.
+    truoc = lay_lesson_truoc(khoa_hoc_id, lesson_id)
+    if truoc is not None and truoc["trang_thai"] != "da_hoc":
+        raise HTTPException(
+            status_code=403,
+            detail=f"Chưa tới lượt — hãy hoàn thành lesson trước: {truoc['ten_lesson']}",
+        )
+
+    # Cac lesson trước (tên + mục tiêu) để AI xây nội dung nối tiếp, không dạy lặp.
+    danh_sach = lay_tat_ca_lesson_cua_khoa(khoa_hoc_id)
+    cac_lesson_truoc = []
+    for lt in danh_sach:
+        if lt["id"] == lesson_id:
+            break
+        cac_lesson_truoc.append(lt)
+
+    chuong = {
+        "ten_chuong": lesson["ten_chuong"],
+        "muc_tieu_chuong": lesson["muc_tieu_chuong"],
+    }
+    khung = json.loads(khoa_hoc["khung_6_phan"] or "{}")
+
+    try:
+        noi_dung = sinh_noi_dung_lesson(khoa_hoc["chu_de"], khung, chuong, lesson, cac_lesson_truoc)
+    except (json.JSONDecodeError, KeyError) as loi:
+        # Sinh lỗi giữa chừng → KHÔNG ghi nội dung dở vào DB (raise trước khi luu_noi_dung_lesson).
+        raise HTTPException(status_code=502, detail=f"AI trả về định dạng không đúng, thử lại: {loi}")
+
+    luu_noi_dung_lesson(lesson_id, noi_dung)
+    return {
+        "khoa_hoc_id": khoa_hoc_id,
+        "lesson_id": lesson_id,
+        "trang_thai": "da_sinh",
+        "noi_dung": noi_dung,
+    }
+
+
+@app.patch("/khoa-hoc/{khoa_hoc_id}/lesson/{lesson_id}/danh-dau-hoan-thanh")
+def danh_dau_hoan_thanh_lesson(khoa_hoc_id: int, lesson_id: int):
+    lesson = _lay_lesson_thuoc_khoa(khoa_hoc_id, lesson_id)
+    if lesson["trang_thai"] != "da_sinh":
+        raise HTTPException(status_code=409, detail="Chỉ đánh dấu hoàn thành lesson đã sinh nội dung")
+    danh_dau_hoan_thanh(lesson_id)
+    return {"khoa_hoc_id": khoa_hoc_id, "lesson_id": lesson_id, "trang_thai": "da_hoc"}
+
+
+@app.delete("/khoa-hoc/{khoa_hoc_id}/lesson/{lesson_id}/noi-dung")
+def xoa_noi_dung(khoa_hoc_id: int, lesson_id: int):
+    lesson = _lay_lesson_thuoc_khoa(khoa_hoc_id, lesson_id)
+    if lesson["trang_thai"] == "chua_sinh":
+        raise HTTPException(status_code=409, detail="Lesson chưa có nội dung để xóa")
+    xoa_noi_dung_lesson(lesson_id)
+    return {"khoa_hoc_id": khoa_hoc_id, "lesson_id": lesson_id, "trang_thai": "chua_sinh"}
