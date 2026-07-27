@@ -8,11 +8,13 @@ from database import (
     luu_hoi_dap_dang_do, luu_roadmap, lay_roadmap,
     lay_lesson, lay_lesson_truoc, lay_tat_ca_lesson_cua_khoa,
     luu_noi_dung_lesson, danh_dau_hoan_thanh, xoa_noi_dung_lesson,
+    lay_bai_da_lam, luu_bai_da_lam, lay_tat_ca_bai_da_lam, xoa_bai_da_lam,
     da_co_roadmap,
 )
 from khung_6_phan import phan_con_thieu, tao_cau_hoi, danh_gia_cau_tra_loi
 from roadmap import sinh_roadmap
 from noi_dung_lesson import sinh_noi_dung_lesson
+from review_bai_tap import review_bai_tap
 
 
 @asynccontextmanager
@@ -215,3 +217,58 @@ def xoa_noi_dung(khoa_hoc_id: int, lesson_id: int):
         raise HTTPException(status_code=409, detail="Lesson chưa có nội dung để xóa")
     xoa_noi_dung_lesson(lesson_id)
     return {"khoa_hoc_id": khoa_hoc_id, "lesson_id": lesson_id, "trang_thai": "chua_sinh"}
+
+
+class NopBaiRequest(BaseModel):
+    bai_tap_id: int
+    cau_tra_loi: str
+
+
+@app.post("/khoa-hoc/{khoa_hoc_id}/lesson/{lesson_id}/nop-bai")
+def nop_bai(khoa_hoc_id: int, lesson_id: int, du_lieu: NopBaiRequest):
+    # Luồng AI đồng hành chấm bài: người học nộp câu trả lời cho 1 bài → AI review → lưu.
+    lesson = _lay_lesson_thuoc_khoa(khoa_hoc_id, lesson_id)  # 404 nếu lesson trái khóa
+    if lesson["trang_thai"] == "chua_sinh":
+        # Chỉ cấm chua_sinh — làm bài được ở cả da_sinh lẫn da_hoc (ôn lại/làm lại).
+        raise HTTPException(status_code=409, detail="Lesson chưa sinh nội dung — chưa có bài tập để làm")
+
+    # Validate bai_tap_id TRƯỚC khi gọi AI — không để AI tự xử lý id bịa.
+    noi_dung = json.loads(lesson["noi_dung"]) if lesson["noi_dung"] else {}
+    ds_bai = noi_dung.get("bai_tap", [])
+    bai = next((b for b in ds_bai if b.get("id") == du_lieu.bai_tap_id), None)
+    if bai is None:
+        raise HTTPException(status_code=400, detail=f"Không tìm thấy bài tập id={du_lieu.bai_tap_id} trong lesson")
+
+    try:
+        ket_qua = review_bai_tap(noi_dung.get("ly_thuyet", ""), bai, du_lieu.cau_tra_loi)
+    except (json.JSONDecodeError, KeyError) as loi:
+        # Sinh lỗi giữa chừng → không ghi dở (luu_bai_da_lam nằm sau try).
+        raise HTTPException(status_code=502, detail=f"AI trả về định dạng không đúng, thử lại: {loi}")
+
+    # INSERT nếu lần đầu nộp, UPDATE (ghi đè) nếu re-nộp — không giữ lịch sử nhiều lần thử.
+    luu_bai_da_lam(lesson_id, du_lieu.bai_tap_id, du_lieu.cau_tra_loi, ket_qua)
+    return {
+        "khoa_hoc_id": khoa_hoc_id,
+        "lesson_id": lesson_id,
+        "bai_tap_id": du_lieu.bai_tap_id,
+        "ket_qua_review": ket_qua,
+    }
+
+
+@app.get("/khoa-hoc/{khoa_hoc_id}/lesson/{lesson_id}/bai-da-lam")
+def xem_bai_da_lam(khoa_hoc_id: int, lesson_id: int):
+    _lay_lesson_thuoc_khoa(khoa_hoc_id, lesson_id)  # 404 nếu lesson trái khóa
+    return {
+        "khoa_hoc_id": khoa_hoc_id,
+        "lesson_id": lesson_id,
+        "danh_sach": lay_tat_ca_bai_da_lam(lesson_id),
+    }
+
+
+@app.delete("/khoa-hoc/{khoa_hoc_id}/lesson/{lesson_id}/bai-da-lam/{bai_tap_id}")
+def xoa_bai_da_lam_1(khoa_hoc_id: int, lesson_id: int, bai_tap_id: int):
+    _lay_lesson_thuoc_khoa(khoa_hoc_id, lesson_id)  # 404 nếu lesson trái khóa
+    if lay_bai_da_lam(lesson_id, bai_tap_id) is None:
+        raise HTTPException(status_code=409, detail="Chưa nộp bài này — không có gì để xóa")
+    xoa_bai_da_lam(lesson_id, bai_tap_id)
+    return {"khoa_hoc_id": khoa_hoc_id, "lesson_id": lesson_id, "bai_tap_id": bai_tap_id, "da_xoa": True}
