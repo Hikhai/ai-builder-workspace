@@ -240,7 +240,17 @@ Một endpoint sinh dữ liệu (vd `POST /sinh-roadmap`) nếu không guard "đ
 ---
 
 ### 13. Runtime insert khi DB schema là quan hệ 1-nhiều — cột cha KHÔNG nằm ở bảng con
-Schema `khoa_hoc → chuong → lesson` là quan hệ 1-nhiều lồng nhau: mỗi bảng con giữ **khóa ngoại của bảng cha trực tiếp** chứ không giữ khóa của "ông" (`lesson` có `chuong_id`, không có `khoa_hoc_id`). Khi truy vấn cần kiểm "lesson thuộc khóa nào", phải **JOIN qua bảng giữa** (`lesson JOIN chuong ON lesson.chuong_id=chuong.id`) rồi mới lấy `chuong.khoa_hoc_id` — không thể select `khoa_hoc_id` trực tiếp từ `lesson`. Sai lầm thật phát sinh: viết câu `SELECT id, khoa_hoc_id FROM lesson` → ném `no such column`, rồi đoán `lesson_id` sai khiến endpoint chặn 404, tưởng code bug trong khi code endpoint (đã JOIN đúng) không có vấn đề. Bài nhắc: khi nghi ngờ, chạy `PRAGMA table_info(ten_bang)` in ra danh sách cột thật trước khi đổ lỗi cho code.
+Schema `khoa_hoc → chuong → lesson` là quan hệ 1-nhiều lồng nhau: mỗi bảng con giữ **khóa ngoại của bảng cha trực tiếp** chứ không giữ khóa của "ông" (`lesson` có `chuong_id`, không có `khoa_hoc_id`). Khi truy vấn cần kiểm "lesson thuộc khóa nào", phải **JOIN qua bảng giữa** (`lesson JOIN chuong ON lesson.chuong_id=chuong.id`) rồi mới lấy `chuong.khoa_hoc_id` — không thể select `khoa_hoc_id` trực tiếp từ `lesson`. Sai lầm thật phát sinh: viết câu `SELECT id, khoa_hoc_id FROM lesson` → ném `no such column`, rồi đoán `lesson_id` sai khiến endpoint chặn 404, tưởng code bug trong khi endpoint (đã JOIN đúng) không có vấn đề. Bài nhắc: khi nghi ngờ, chạy `PRAGMA table_info(ten_bang)` in ra danh sách cột thật trước khi đổ lỗi cho code.
+
+---
+
+### 14. Migration schema idempotent cho SQLite — `CREATE TABLE IF NOT EXISTS` KHÔNG thêm cột cho DB cũ
+Khi nâng schema (thêm cột) cho SQLite app đã có DB file, `CREATE TABLE IF NOT EXISTS` **không tạo lại** bảng cũ → cột mới không bao giờ xuất hiện. Phải dùng `ALTER TABLE ADD COLUMN` kèm check trước để idempotent: `cols = [r[1] for r in cur.execute("PRAGMA table_info(ten_bang)").fetchall()]; if "cot_moi" not in cols: cur.execute("ALTER TABLE ... ADD COLUMN cot_moi ...")`. Lưu ý: SQLite `ADD COLUMN` với `NOT NULL` không có `DEFAULT` sẽ lỗi nếu bảng đã có data → thường thêm `NULLABLE` + enforce bắt buộc ở tầng Python (đơn giản hơn, đúng nguyên tắc "không thêm cấu trúc khi chưa cần"). Cũng không thể `ALTER` thêm `UNIQUE` constraint vào table có sẵn nên tránh — enforce "1 row/khóa" bằng `SELECT` trước rồi INSERT/UPDATE. Schema thay đổi dạng "thêm cột" nên thành phản xạ: check `PRAGMA table_info` rồi `ALTER`, đừng giả định DB mới tinh.
+
+---
+
+### 15. Validate id tham chiếu trước khi gọi AI — cùng tinh thần "chặn bằng Python, không giao AI"
+Khi người dùng gửi 1 `id` tham chiếu tới 1 thực thể (vd `bai_tap_id` tới 1 bài trong `lesson.noi_dung.bai_tap`), phải **kiểm id đó tồn tại bằng code Python trước** khi gọi AI — không gửi id bịa cho AI rồi kỳ vọng AI tự nhận ra. Lý do: (1) AI có thể "bịa" chấm cho id không tồn tại thay vì báo lỗi, (2) tốn token không cần thiết cho id sai, (3) phản hồi lỗi (400) nhanh + rõ hơn 502/200-sai. Đây là hệ quả trực tiếp của bài học "LLM suy luận ngôn ngữ, không đảm bảo tuân thủ quy tắc cứng" (mục 4): rule nghiệp vụ (id hợp lệ?) là thứ cố định, deterministic — thuộc về code; việc AI làm (chấm bài) mới thuộc về LLM. Phân ranh: **code kiểm tra đầu vào, AI làm phần suy luận语义.**
 
 ---
 *Mỗi khái niệm mới thêm vào cuối phần giai đoạn tương ứng, không xóa cái cũ — đây là kho kiến thức tích lũy dần, dùng để ôn lại khi quên.*
