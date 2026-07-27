@@ -5,8 +5,8 @@
 ## Trạng thái hiện tại
 
 - **Giai đoạn:** Giai đoạn 5 — Buổi C (Xây dựng) đang tiến hành
-- **Đã xong:** Buổi A (Ý tưởng + Spec), Buổi B (Thiết kế), Ticket 3 (khung 6 phần), Ticket 4 (sinh roadmap), Ticket 5 (sinh nội dung 1 lesson tới lượt)
-- **Đang làm:** Nothing — Ticket 5 vừa chốt, chờ khởi động **Ticket 6** (review bài tập làm) buổi tới
+- **Đã xong:** Buổi A (Ý tưởng + Spec), Buổi B (Thiết kế), Ticket 3 (khung 6 phần), Ticket 4 (sinh roadmap), Ticket 5 (sinh nội dung 1 lesson tới lượt), Ticket 6 (review bài tập làm — AI chấm bài)
+- **Đang làm:** Nothing — Ticket 6 vừa chốt, chờ khởi động **Ticket 7** (frontend UI HTML/CSS/JS gọi backend) buổi tới
 - **Lưu ý:** đã đổi nhà cung cấp LLM từ NVIDIA → **Gemini** (đính chính note Buổi B nói NVIDIA)
 
 ## Lịch sử
@@ -175,5 +175,22 @@
 * **Bài học rút ra (ghi knowledge):** Khi guard logic phân nhánh theo enum trạng thái, phải liệt kê **toàn bộ trị mang cùng ý nghĩa** ("đã có nội dung" = `da_sinh` ∪ `da_hoc`), không chỉ 1 trị xuất hiện trong đầu trước — đúng dạng lỗi "phân biệt theo nhóm điều kiện" như bài học fallback LLM.
 * **Lỗi process của tôi (AI):** câu DB kiểm tra bước 2 đầu tiên tôi cho dùng cột `khoa_hoc_id` ở bảng `lesson` — nhưng cột đó nằm `chuong` (schema 1-nhiều). Người học báo lỗi 404, tôi tưởng code đi tắt, kiểm DB mới ra là câu lệnh tôi sai, code endpoint đúng. Bài nhắc: xác minh schema thật bằng `PRAGMA table_info` trước khi đoán "bug" từ lỗi runtime.
 * **Việc tiếp theo:** **Ticket 6** — review bài tập làm (bảng `bai_tap_da_lam` đã sẵn, chưa có endpoint). Tiếp đó Ticket 7 — frontend (UI HTML/CSS/JS gọi backend). Lưu ý: chưa có endpoint **xóa roadmap để re-sinh** — guard 409 mới thêm cản đường re-sinh roadmap, nếu cần phải bổ sung endpoint delete sau.
+
+### Giai đoạn 5 — Buổi C: Ticket 6 (review bài tập làm — AI chấm bài) — xong
+* **Đã xong Ticket 6** — phần "AI đồng hành chấm bài": người học nộp câu trả lời cho 1 bài → AI review → lưu kết quả để xem lại/làm lại. Đúng tinh thần cốt lõi *"AI đồng hành, nhớ giữa các lần mở app"*.
+  * Triển khai `review_bai_tap.py` (module mới, song song `noi_dung_lesson.py`): gọi `goi_ai` → `phan_tich_json` → retry `SO_LAN_THU_LAI = 2`. Lỗi giữa chừng → `raise`, **không ghi dở**.
+  * `ket_qua_review` = JSON `{dung_sai, nhan_xet, goi_y_chinh_sua}` — đúng pattern structured output (Ticket 5), frontend Ticket 7 hiển thị ✓/✗ + tách nhận xét khỏi gợi ý sửa.
+  * 3 endpoint mới: `POST /lesson/{id}/nop-bai` (nộp), `GET /lesson/{id}/bai-da-lam` (xem), `DELETE /lesson/{id}/bai-da-lam/{bai_tap_id}` (xóa để re-làm).
+* **4 chốt thiết kế đã quyết cùng AI:**
+  * Review dùng ngữ cảnh đầy: `de_bai` + `goi_y` + `cau_tra_loi` + **`ly_thuyet` lesson** — AI chấm có đối chiếu kỳ vọng + hiểu trọng tâm bài học, không chấm chung chung. (Đánh đổi: tốn thêm token — chấp nhận MVP 1 người học.)
+  * Re-nộp = ghi đè (UPDATE), không thêm row mới — MVP không cần lịch sử "đã thử 3 lần", đúng nguyên tắc "không thêm cấu trúc khi chưa cần".
+  * **Không guard "tới lượt" làm bài** — làm bài được ở `da_sinh` **và** `da_hoc` (ôn/làm lại), chỉ cấm `chua_sinh`. Lý do: "tới lượt" (Ticket 5) là về SINH lesson; làm bài là về HỌC — chặn sẽ cản "AI đồng hành nhớ giữa các lần mở app".
+  * Validate `bai_tap_id` **trước khi gọi AI** (400 nếu không có) — không để AI tự xử lý id bịa.
+* **Migration schema thật (bài học kiến thức):** Bảng `bai_tap_da_lam` đã sẵn nhưng **thiếu cột `bai_tap_id`** — schema chỉ lưu "1 lần làm bài" chung chung, không liên kết câu trả lời đúng bài nào trong `lesson.noi_dung.bai_tap`. Migration idempotent: `PRAGMA table_info` check → `ALTER TABLE ADD COLUMN` (vì `CREATE TABLE IF NOT EXISTS` không thêm cột cho DB cũ). Không UNIQUE ở DB level (khó ALTER vào table có sẵn) — enforce "1 row/bài" bằng SELECT trước ở tầng Python.
+* **Test thủ công (Swagger):** nộp bài → AI trả `{dung_sai, nhan_xet, goi_y_chinh_sua}` đúng cấu trúc, `nhan_xet` cụ thể theo câu trả lời. Re-nộp ghi đè (1 row, `thoi_gian_lam` đổi). Validate id sai → 400, lesson `chua_sinh` → 409, trái khóa → 404, xóa không có → 409. Toàn pass theo kỳ vọng.
+* **Bug/thực tế rút ra trong lúc build** (ghi chi tiết `knowledge.md`):
+  * Migration idempotent cho SQLite — `CREATE TABLE IF NOT EXISTS` không thêm cột cho DB cũ, phải `ALTER TABLE` sau khi check `PRAGMA table_info`.
+  * Validate id tham chiếu (bai_tap_id phải có trong lesson.noi_dung.bai_tap) trước khi gọi AI — cùng tinh thần "chặn bằng Python trước, không giao AI" của Ticket 5.
+* **Việc tiếp theo:** **Ticket 7** — frontend (UI HTML/CSS/JS gọi backend). Đây là ticket cuối cùng của Buổi C, ghép toàn bộ pipeline (khung 6 phần → roadmap → sinh lesson → chấm bài) thành web app dùng được. Lưu ý từ Ticket 5: chưa có endpoint **xóa roadmap để re-sinh** — guard 409 cản đường re-sinh roadmap, nếu frontend cần re-sinh roadmap phải bổ sung endpoint delete backend trước.
 ---
 *Mỗi mục mới thêm vào cuối file, không xóa lịch sử cũ — để thấy được cả quá trình.*

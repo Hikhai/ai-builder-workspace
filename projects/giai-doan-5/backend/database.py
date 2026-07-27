@@ -64,6 +64,17 @@ def init_db():
     """)
 
     conn.commit()
+
+    # --- Migration idempotent: thêm cột bai_tap_id cho DB cũ (Ticket 6).
+    # CREATE TABLE IF NOT EXISTS không tạo lại schema mới, nên phải ALTER khi đủ cột thiếu.
+    # Add COLUMN INTEGER (nullable) — không NOT NULL để an toàn cho DB cũ có data; enforce
+    # bắt buộc ở tầng Python (endpoint validate bai_tap_id trước khi gọi DB). KHÔNG thêm
+    # UNIQUE ở DB level (khó ALTER vào table có sẵn) — re-nộp ghi đè kiểm bằng SELECT trước.
+    cols = [r[1] for r in cur.execute("PRAGMA table_info(bai_tap_da_lam)").fetchall()]
+    if "bai_tap_id" not in cols:
+        cur.execute("ALTER TABLE bai_tap_da_lam ADD COLUMN bai_tap_id INTEGER")
+        conn.commit()
+
     conn.close()
 
 def tao_khoa_hoc(chu_de: str) -> int:
@@ -235,6 +246,75 @@ def xoa_noi_dung_lesson(lesson_id: int) -> None:
         (lesson_id,),
     )
     cur.execute("DELETE FROM bai_tap_da_lam WHERE lesson_id = ?", (lesson_id,))
+    conn.commit()
+    conn.close()
+
+
+def lay_bai_da_lam(lesson_id: int, bai_tap_id: int) -> dict | None:
+    """Trả về 1 bài đã làm (theo couple lesson_id + bai_tap_id) — hoặc None nếu chưa nộp.
+    Dùng để quyết định lưu mới (INSERT) hay ghi đè (UPDATE) khi re-nộp."""
+    conn = get_connection()
+    cur = conn.cursor()
+    cur.execute(
+        "SELECT id, lesson_id, bai_tap_id, cau_tra_loi, ket_qua_review, thoi_gian_lam "
+        "FROM bai_tap_da_lam WHERE lesson_id = ? AND bai_tap_id = ?",
+        (lesson_id, bai_tap_id),
+    )
+    row = cur.fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+
+def luu_bai_da_lam(lesson_id: int, bai_tap_id: int, cau_tra_loi: str, ket_qua_review: dict) -> None:
+    """INSERT nếu chưa nộp bài này, UPDATE (ghi đè) nếu đã nộp — re-nộp lưu phiên bản mới nhất.
+    ket_qua_review lưu dạng JSON string. Không giữ lịch sử 'đã thử N lần' (MVP 1 người học)."""
+    noi_dung_json = json.dumps(ket_qua_review, ensure_ascii=False)
+    thoi_gian = datetime.now().isoformat()
+    conn = get_connection()
+    cur = conn.cursor()
+    da_co = lay_bai_da_lam(lesson_id, bai_tap_id)
+    if da_co is None:
+        cur.execute(
+            "INSERT INTO bai_tap_da_lam (lesson_id, bai_tap_id, cau_tra_loi, ket_qua_review, thoi_gian_lam) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (lesson_id, bai_tap_id, cau_tra_loi, noi_dung_json, thoi_gian),
+        )
+    else:
+        cur.execute(
+            "UPDATE bai_tap_da_lam SET cau_tra_loi = ?, ket_qua_review = ?, thoi_gian_lam = ? "
+            "WHERE lesson_id = ? AND bai_tap_id = ?",
+            (cau_tra_loi, noi_dung_json, thoi_gian, lesson_id, bai_tap_id),
+        )
+    conn.commit()
+    conn.close()
+
+
+def lay_tat_ca_bai_da_lam(lesson_id: int) -> list[dict]:
+    """Danh sách bài đã nộp trong 1 lesson, sắp theo bai_tap_id, kèm ket_qua_review parse ra dict."""
+    conn = get_connection()
+    cur = conn.cursor()
+    cur.execute(
+        "SELECT id, lesson_id, bai_tap_id, cau_tra_loi, ket_qua_review, thoi_gian_lam "
+        "FROM bai_tap_da_lam WHERE lesson_id = ? ORDER BY bai_tap_id",
+        (lesson_id,),
+    )
+    rows = []
+    for row in cur.fetchall():
+        bai = dict(row)
+        bai["ket_qua_review"] = json.loads(bai["ket_qua_review"]) if bai["ket_qua_review"] else None
+        rows.append(bai)
+    conn.close()
+    return rows
+
+
+def xoa_bai_da_lam(lesson_id: int, bai_tap_id: int) -> None:
+    """Xóa 1 bài đã nộp để người học re-làm từ đầu. Endpoint nên hỏi xác nhận (frontend Ticket 7)."""
+    conn = get_connection()
+    cur = conn.cursor()
+    cur.execute(
+        "DELETE FROM bai_tap_da_lam WHERE lesson_id = ? AND bai_tap_id = ?",
+        (lesson_id, bai_tap_id),
+    )
     conn.commit()
     conn.close()
 
